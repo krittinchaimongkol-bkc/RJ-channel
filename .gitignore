@@ -1,0 +1,9 @@
+audio/
+frames/
+*.mp4
+*.wav
+frames.txt
+timeline.json
+stt.json
+__pycache__/
+node_modules/
