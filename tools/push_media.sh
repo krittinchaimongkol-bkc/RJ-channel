@@ -3,7 +3,7 @@
 # Usage: bash tools/push_media.sh 2026-12-10
 # Expects uploads/<date>/ to contain the MP4s and manifest.json:
 #   [{"file": "0630_slug.mp4", "title": "...", "description": "...",
-#     "publish_at": "2026-12-10 06:30", "made_for_kids": false, "altered_content": false}, ...]
+#     "publish_at": "2026-12-10 06:30", "tags": ["...", "..."], "made_for_kids": false, "altered_content": false}, ...]
 # The `media` branch is an orphan branch that is force-pushed each day, so MP4s never pile up in history.
 set -euo pipefail
 D="$1"; REPO="$(git rev-parse --show-toplevel)"; SRC="$REPO/uploads/$D"
@@ -15,6 +15,9 @@ for v in m:
     assert os.path.exists(os.path.join(d, v["file"])), v["file"]
     assert v["title"] and v["description"] and v["publish_at"], v
     assert len(v["title"]) <= 100, ("title too long", v["title"])
+    t = v.get("tags")
+    assert isinstance(t, list) and t and all(isinstance(x, str) and x for x in t), ("missing tags", v["file"])
+    assert len(",".join(t)) <= 500, ("tags too long", v["file"])
 print(f"manifest ok: {len(m)} videos")
 EOF
 TMP="$(mktemp -d)"; mkdir -p "$TMP/uploads"; cp -r "$SRC" "$TMP/uploads/"
