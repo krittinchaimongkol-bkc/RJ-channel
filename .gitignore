@@ -7,3 +7,6 @@ timeline.json
 stt.json
 __pycache__/
 node_modules/
+bg/
+base.png
+bg.mp4

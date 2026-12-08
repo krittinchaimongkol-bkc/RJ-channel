@@ -43,7 +43,7 @@ for i, s in enumerate(SCENES):
 
 # 2. Timeline
 norm = lambda x: re.sub(r"[\s“”\"'.,()✦]", "", x)
-frames, t0 = [], 0.0
+frames, t0, spans = [], 0.0, []
 for i, s in enumerate(SCENES):
     d = dur(f"audio/s{i:02d}.wav"); lead, speak = 0.15, d - 0.35
     N = norm(s["narration"]); L = len(N)
@@ -65,8 +65,26 @@ for i, s in enumerate(SCENES):
     for j, (t, su, st) in enumerate(states):
         nt = states[j+1][0] if j+1 < len(states) else end
         if nt - t >= 0.05: frames.append(dict(scene=i, sub=s["subs"][su], step=st, start=t0 + t, dur=nt - t))
-    t0 += end
-json.dump(dict(frames=frames, total=t0, scenes=SCENES, meta=META), open("timeline.json", "w"), ensure_ascii=False)
+    spans.append((t0, end)); t0 += end
+# media per scene: news layout (headline + 1080x900 media box) or full-bleed behind list/grid/timeline cards
+def credit_of(path):
+    j = path + ".json"
+    if not os.path.exists(j): return ""
+    d = json.load(open(j))
+    if d.get("credit") and "license" not in d or d.get("license") == "news photo, credited": return d["credit"]
+    who = re.sub(r"\s+", " ", d.get("artist") or "").strip()[:40]
+    return f"ภาพ: {who} / {d.get('license','')} / Wikimedia Commons".replace("ภาพ:  / ", "ภาพ: ")
+modes, credits = [], []
+for s in SCENES:
+    med = s.get("media") or []
+    if not med: modes.append(""); credits.append(""); continue
+    modes.append("full" if s["card"]["kind"] in ("list", "grid", "timeline") else "news")
+    cs = []
+    for f in med:
+        c = credit_of(f)
+        if c and not any(c.split("/")[0][:14] == x.split("/")[0][:14] for x in cs): cs.append(c)
+    credits.append(" · ".join(cs))
+json.dump(dict(frames=frames, total=t0, scenes=SCENES, meta=META, modes=modes, credits=credits), open("timeline.json", "w"), ensure_ascii=False)
 
 # 3. Narration track
 n = len(SCENES); cmd = ["ffmpeg", "-y", "-loglevel", "error"]
@@ -75,17 +93,51 @@ filt = "".join(f"[{i}:a]apad=pad_dur={GAP if i < n-1 else TAIL}[a{i}];" for i in
 filt += "".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1,loudnorm=I=-14:TP=-1.5:LRA=11[out]"
 run(cmd + ["-filter_complex", filt, "-map", "[out]", "-ar", "44100", "narration.wav"])
 
-# 4. Frames + encode
+# 4. Overlay frames (transparent) + base.png
 run(["bash", "-c", f"rm -rf frames && NODE_PATH=$(npm root -g) node {TOOLS}/render.js {TOOLS}/template.html"])
+
+# 5. Background track: base + Ken Burns media per scene
+os.makedirs("bg", exist_ok=True); segs = []
+def seg(i, k, src, d, mode):
+    out = f"bg/s{i:02d}_{k}.mp4"; N = max(int(round(d * 30)), 1)
+    if not src:
+        run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-t", f"{d:.3f}", "-i", "base.png", "-vf", "fps=30,format=yuv420p",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", out]); return out
+    zin = (k % 2 == 0)  # alternate zoom in / zoom out
+    z = f"1+0.10*on/{N}" if zin else f"1.10-0.10*on/{N}"
+    pan = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+    if mode == "news":
+        W, H = 1080, 1000
+        fc = (f"[1:v]scale={W*2}:{H*2}:force_original_aspect_ratio=increase,crop={W*2}:{H*2},"
+              f"zoompan=z='{z}':{pan}:d={N}:s={W}x{H}:fps=30[m];[0:v][m]overlay=0:600,format=yuv420p")
+    else:
+        W, H = 1080, 1920
+        fc = (f"[1:v]scale={W*2}:{H*2}:force_original_aspect_ratio=increase,crop={W*2}:{H*2},"
+              f"zoompan=z='{z}':{pan}:d={N}:s={W}x{H}:fps=30,eq=brightness=-0.32:saturation=0.8,gblur=sigma=3[m];"
+              f"[0:v][m]overlay=0:0,format=yuv420p")
+    run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-framerate", "30", "-t", f"{d:.3f}", "-i", "base.png",
+         "-loop", "1", "-framerate", "30", "-t", f"{d:.3f}", "-i", src, "-filter_complex", fc, "-frames:v", str(N),
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30", out]); return out
+for i, s in enumerate(SCENES):
+    st, d = spans[i]; med = s.get("media") or [None]
+    parts = len(med)
+    for k, src in enumerate(med):
+        segs.append(seg(i, k, src, d / parts, modes[i]))
+open("bg/list.txt", "w").write("".join(f"file '{os.path.basename(x)}'\n" for x in segs))
+run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "bg/list.txt", "-c", "copy", "bg.mp4"])
+
+# 6. Compose: bg + overlay frames + narration (+ music)
 music = META.get("music")
-mix = []
+amap = ["-map", "2:a"]; afc = ""
+extra = []
 if music:
-    mf = f"{TOOLS}/music/{music}.mp3"; vol = META.get("music_vol", 0.22)
-    mix = ["-stream_loop", "-1", "-i", mf, "-filter_complex",
-           f"[2:a]atrim=0:{t0:.2f},afade=t=in:d=1.5,afade=t=out:st={max(t0-2.5,0):.2f}:d=2.5,volume={vol}[m];"
-           f"[1:a]asplit[n1][n2];[m][n1]sidechaincompress=threshold=0.04:ratio=5:attack=30:release=500[md];"
-           f"[n2][md]amix=inputs=2:normalize=0,alimiter=limit=0.9[a]", "-map", "0:v", "-map", "[a]"]
-run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "frames.txt", "-i", "narration.wav", *mix,
-     "-vf", "fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-tune", "stillimage",
-     "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", OUT])
-print(f"done {OUT} {dur(OUT):.1f}s, {len(frames)} frames")
+    extra = ["-stream_loop", "-1", "-i", f"{TOOLS}/music/{music}.mp3"]; vol = META.get("music_vol", 0.22)
+    afc = (f";[3:a]atrim=0:{t0:.2f},afade=t=in:d=1.5,afade=t=out:st={max(t0-2.5,0):.2f}:d=2.5,volume={vol}[m];"
+           f"[2:a]asplit[n1][n2];[m][n1]sidechaincompress=threshold=0.04:ratio=5:attack=30:release=500[md];"
+           f"[n2][md]amix=inputs=2:normalize=0,alimiter=limit=0.9[a]")
+    amap = ["-map", "[a]"]
+run(["ffmpeg", "-y", "-loglevel", "error", "-i", "bg.mp4", "-f", "concat", "-safe", "0", "-i", "frames.txt", "-i", "narration.wav", *extra,
+     "-filter_complex", "[1:v]fps=30,format=rgba[ov];[0:v][ov]overlay=0:0:format=auto,format=yuv420p[v]" + afc,
+     "-map", "[v]", *amap, "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k",
+     "-shortest", "-movflags", "+faststart", OUT])
+print(f"done {OUT} {dur(OUT):.1f}s, {len(frames)} frames, {len(segs)} bg segments")
