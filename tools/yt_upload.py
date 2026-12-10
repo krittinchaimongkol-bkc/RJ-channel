@@ -54,10 +54,16 @@ def load(pkg):
     return m, problems
 
 
+def category_id(c):
+    """Accept a YouTube category number (25, "27") or a name ("news", "education")."""
+    s = str(c).strip().lower()
+    return s if s.isdigit() else CATEGORY.get(s, "25")
+
+
 def body(v):
     return {
         "snippet": {"title": v["title"], "description": v["description"], "tags": v["tags"],
-                    "categoryId": CATEGORY.get(v.get("category", "news"), "25"),
+                    "categoryId": category_id(v.get("category", "news")),
                     "defaultLanguage": "th", "defaultAudioLanguage": "th"},
         "status": {"privacyStatus": "private",  # becomes public at publishAt
                    "publishAt": v["_when"].astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -129,9 +135,12 @@ def main():
         vid = upload(yt, arg, v)
         print(f"  scheduled {v['_when']:%d %b %H:%M} BKK  https://youtube.com/shorts/{vid}")
         if v.get("comment"):
-            yt.commentThreads().insert(part="snippet", body={"snippet": {"videoId": vid,
-                "topLevelComment": {"snippet": {"textOriginal": v["comment"]}}}}).execute()
-            print("  comment posted (pin it in Studio; the API can't pin)")
+            try:
+                yt.commentThreads().insert(part="snippet", body={"snippet": {"videoId": vid,
+                    "topLevelComment": {"snippet": {"textOriginal": v["comment"]}}}}).execute()
+                print("  comment posted (pin it in Studio; the API can't pin)")
+            except Exception as e:  # e.g. comments refused while the video is still private
+                print(f"  comment NOT posted ({str(e)[:120]}); post and pin it after the video goes live")
 
 
 if __name__ == "__main__":
