@@ -10,3 +10,8 @@ node_modules/
 bg/
 base.png
 bg.mp4
+
+# YouTube API credentials - never commit
+client_secret*.json
+token.json
+
