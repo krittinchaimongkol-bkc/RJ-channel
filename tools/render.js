@@ -4,9 +4,9 @@ const {chromium}=require('playwright');const fs=require('fs');
  const tl=JSON.parse(fs.readFileSync('timeline.json'));
  const b=await chromium.launch();const p=await b.newPage({viewport:{width:1080,height:1920},deviceScaleFactor:1});
  await p.goto('file://'+process.argv[2]);await p.evaluate(()=>document.fonts.ready);
- await p.evaluate(([t,s])=>setMeta(t,s,'base'),[tl.meta.theme||'',tl.meta.source||'']);
+ await p.evaluate(([t,s,g])=>setMeta(t,s,'base',g),[tl.meta.theme||'',tl.meta.source||'',tl.meta.tag||'']);
  await p.screenshot({path:'base.png'});
- await p.evaluate(([t,s])=>setMeta(t,s,'ov'),[tl.meta.theme||'',tl.meta.source||'']);
+ await p.evaluate(([t,s,g])=>setMeta(t,s,'ov',g),[tl.meta.theme||'',tl.meta.source||'',tl.meta.tag||'']);
  fs.mkdirSync('frames',{recursive:true});let list='';
  for(const [i,f] of tl.frames.entries()){
   await p.evaluate(([c,s,pr,st,m,cr])=>render(c,s,pr,st,m,cr),[tl.scenes[f.scene].card,f.sub,(f.start+f.dur)/tl.total,f.step,tl.modes[f.scene],tl.credits[f.scene]]);

@@ -48,5 +48,5 @@ if __name__ == "__main__":
         if not ok_license(x["license"]): sys.exit("license not allowed: " + x["license"])
         src = x["url"] if x["mime"].startswith("video") else x["thumb"]
         open(sys.argv[3], "wb").write(urllib.request.urlopen(urllib.request.Request(src, headers=UA), timeout=120).read())
-        json.dump(x, open(sys.argv[3] + ".json", "w"), ensure_ascii=False, indent=1)
+        json.dump(x, open(sys.argv[3] + ".json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         print("saved", sys.argv[3], x["license"], x["artist"][:60])

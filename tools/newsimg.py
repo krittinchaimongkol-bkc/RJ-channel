@@ -19,5 +19,5 @@ if sys.argv[1] == "list":
 else:
     url, out, credit = sys.argv[2], sys.argv[3], sys.argv[4]
     open(out, "wb").write(fetch(url))
-    json.dump(dict(url=url, credit=credit, license="news photo, credited"), open(out + ".json", "w"), ensure_ascii=False)
+    json.dump(dict(url=url, credit=credit, license="news photo, credited"), open(out + ".json", "w", encoding="utf-8"), ensure_ascii=False)
     print("saved", out)
